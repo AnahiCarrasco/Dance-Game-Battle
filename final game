@@ -1,0 +1,2294 @@
+'''
+The dance battle game - Just Dance Style Scoring with DDR Mechanics
+Modified by Assistant - Based on original by Anahi Carrasco
+'''
+# Complete Dance Battle Game with Just Dance Style Scoring and DDR Mechanics
+import pgzrun
+import pygame
+import pgzero
+from pgzero.builtins import Actor
+from random import randint, choice
+from pygame.locals import *
+import time
+from sys import exit
+import math
+import json
+import os
+
+# Screen dimensions and center coordinates
+WIDTH = 1000
+HEIGHT = 600
+CENTER_X = WIDTH / 2
+CENTER_Y = HEIGHT / 2
+
+# High scores data structure
+high_scores = {}
+HIGHSCORES_FILE = "dance_highscores.json"
+
+def load_high_scores():
+    """Load high scores from file"""
+    global high_scores
+    try:
+        if os.path.exists(HIGHSCORES_FILE):
+            with open(HIGHSCORES_FILE, 'r') as f:
+                high_scores = json.load(f)
+                print(f"📊 Loaded high scores from {HIGHSCORES_FILE}")
+        else:
+            # Initialize with empty scores for each song
+            high_scores = {song["file"]: [] for song in AVAILABLE_SONGS}
+            save_high_scores()
+    except Exception as e:
+        print(f"⚠️ Could not load high scores: {e}")
+        high_scores = {song["file"]: [] for song in AVAILABLE_SONGS}
+
+def save_high_scores():
+    """Save high scores to file"""
+    try:
+        with open(HIGHSCORES_FILE, 'w') as f:
+            json.dump(high_scores, f, indent=2)
+            print(f"💾 Saved high scores to {HIGHSCORES_FILE}")
+    except Exception as e:
+        print(f"⚠️ Could not save high scores: {e}")
+
+def add_high_score(song_file, player_name, score, perfects, combo):
+    """Add a new high score for a song"""
+    global high_scores
+    
+    if song_file not in high_scores:
+        high_scores[song_file] = []
+    
+    # Add the new score
+    high_scores[song_file].append({
+        "name": player_name,
+        "score": score,
+        "perfects": perfects,
+        "max_combo": combo,
+        "date": time.strftime("%Y-%m-%d")
+    })
+    
+    # Sort by score (highest first) and keep only top 10
+    high_scores[song_file] = sorted(high_scores[song_file], 
+                                   key=lambda x: x["score"], 
+                                   reverse=True)[:10]
+    
+    save_high_scores()
+    
+    # Return the position (1-based) or None if not in top 10
+    for i, entry in enumerate(high_scores[song_file]):
+        if entry["name"] == player_name and entry["score"] == score:
+            return i + 1
+    return None
+
+# Available songs list with background support (moved before load_high_scores)
+AVAILABLE_SONGS = [
+    {"name": "Jump", "file": "jump", "artist": "Blackpink","difficulty": "⭐⭐⭐⭐", "bpm": 128, "background": "jump_bg"},
+    {"name": "Golden", "file": "golden", "artist": "Hunter/x", "difficulty": "⭐⭐⭐⭐", "bpm": 120, "background": "golden_bg"},
+    {"name": "Soda Pop", "file": "soda_pop", "artist": "Hunter/x","difficulty": "⭐⭐⭐⭐", "bpm": 135, "background": "soda_pop_bg"},
+    {"name": "This Is", "file": "this_is", "artist": "TWICE","difficulty": "⭐⭐⭐⭐", "bpm": 140, "background": "this_is_bg"},
+    {"name": "Super Shy", "file": "super_shy", "artist": "NewJeans", "difficulty": "⭐⭐⭐⭐", "bpm": 125, "background": "super_shy_bg"},
+    {"name": "Love Insane", "file": "love_insane", "artist": "Max", "difficulty": "⭐⭐⭐⭐","bpm": 150, "background": "love_insane_bg"},
+    {"name": "I Like to Move It", "file": "i_like_to_move_it", "artist": "King Julian","difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "move_it_bg"},
+    {"name": "Road Song", "file": "spongebob", "artist": "Spongebob", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "spongebob_bg"},
+    {"name": "Work", "file": "work", "artist": "Ateez", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "work_bg"},
+    {"name": "Super Tuna", "file": "super_tuna", "artist": "Jin", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "super_tuna_bg"},
+    {"name": "Rockstar", "file": "rockstar", "artist": "Lisa", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "rockstar_bg"},
+    {"name": "Chest Pain (I Love)", "file": "chest_pain", "artist": "Malcom Todd", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "chest_pain_bg"},
+    {"name": "Gangnam Style", "file": "gangnam_style", "artist": "PSY", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "gangnam_style_bg"},
+]
+
+# Load high scores after AVAILABLE_SONGS is defined
+load_high_scores()
+
+# Game state and variables initialization
+move_list = []  # Stores sequence of dance moves
+display_list = []  # Moves to display for the player
+dance_length = 2
+rounds = 0
+score = 0  # Player 1 score
+score1 = 0  # Player 2 score
+
+# Background gif variables
+background_frames = []
+current_frame = 0
+frame_rate = 0.05
+last_frame_time = time.time()
+
+# Player 1 start variables
+p1_current_move = 0
+p1_round_failed = False
+p1_active = True
+player1_name = ""
+p1_name = "Player 1"  # Default name
+p1_perfect_moves = 0
+p1_good_moves = 0
+p1_ok_moves = 0
+p1_miss_moves = 0
+p1_combo = 0
+p1_max_combo = 0
+p1_last_rating = ""
+p1_rating_timer = 0
+
+# Player 2 start variables
+p2_current_move = 0
+p2_round_failed = False
+p2_active = True
+player2_name = ""
+p2_name = "Player 2"  # Default name
+p2_perfect_moves = 0
+p2_good_moves = 0
+p2_ok_moves = 0
+p2_miss_moves = 0
+p2_combo = 0
+p2_max_combo = 0
+p2_last_rating = ""
+p2_rating_timer = 0
+
+# Special move variables
+special_move_active = False
+special_move_countdown = 0
+next_special_move_time = 0
+
+# Shared game state
+count = 4
+say_dance = False
+show_countdown = True
+game_over = False
+winner_name = ""
+round_in_progress = True  # Changed to True for continuous play
+moves_complete = False
+first_round = True
+song_ended = False
+current_move = 0
+
+# DDR-style timing windows (in milliseconds)
+PERFECT_WINDOW = 50
+GREAT_WINDOW = 100
+GOOD_WINDOW = 150
+MISS_WINDOW = 200
+
+# Move timing tracking
+move_timings = []  # List of when each move should be hit
+move_display_times = []  # When each move was displayed
+current_time = 0
+
+# DDR-style arrow tracks
+p1_arrow_track = []  # List of arrows falling for player 1
+p2_arrow_track = []  # List of arrows falling for player 2
+arrow_speed = 3  # Speed of falling arrows
+arrow_spawn_y = -50  # Starting Y position above screen
+
+# Actors for player 1
+p1_dancer = Actor("p1_dancer")
+p1_up = Actor("up")
+p1_right = Actor("right")
+p1_down = Actor("down")
+p1_left = Actor("left")
+
+# Actors for player 2
+p2_dancer = Actor("p2_dancer")
+p2_up = Actor("up")
+p2_right = Actor("right")
+p2_down = Actor("down")
+p2_left = Actor("left")
+
+def set_actor_positions():
+    # Player 1 is permanently on the left side
+    p1_dancer.pos = CENTER_X - 250, CENTER_Y - 80
+    p1_up.pos = CENTER_X - 250, CENTER_Y + 50
+    p1_right.pos = CENTER_X - 250 + 60, CENTER_Y + 110
+    p1_down.pos = CENTER_X - 250, CENTER_Y + 170
+    p1_left.pos = CENTER_X - 250 - 60, CENTER_Y + 110
+
+    # Player 2 is permanently on the right side
+    p2_dancer.pos = CENTER_X + 100, CENTER_Y - 80
+    p2_up.pos = CENTER_X + 250, CENTER_Y + 50
+    p2_right.pos = CENTER_X + 250 + 60, CENTER_Y + 110
+    p2_down.pos = CENTER_X + 250, CENTER_Y + 170
+    p2_left.pos = CENTER_X + 250 - 60, CENTER_Y + 110
+
+# Call the function once at the beginning to set initial positions
+set_actor_positions()
+
+# Selected song
+selected_song = ""
+
+# Song timing variables
+song_start_time = 0
+song_playing = False
+
+# Modern UI visual effects
+bg_time = 0
+particles = []
+score_particles = []
+combo_multiplier = 1
+last_move_perfect = False
+beat_pulse = 0
+color_shift = 0
+
+# Rating display particles
+rating_particles = []
+
+# DDR Arrow class
+class DDRArrow:
+    def __init__(self, arrow_type, player, target_y, is_special=False):
+        self.arrow_type = arrow_type  # 0=up, 1=right, 2=down, 3=left
+        self.player = player  # 1 or 2
+        self.is_special = is_special  # Special arrows worth double points
+        
+        # Set X position based on arrow type and player
+        if player == 1:
+            base_x = CENTER_X - 250
+            if arrow_type == 0:  # Up
+                self.x = base_x
+            elif arrow_type == 1:  # Right
+                self.x = base_x + 60
+            elif arrow_type == 2:  # Down
+                self.x = base_x
+            else:  # Left
+                self.x = base_x - 60
+        else:  # Player 2
+            base_x = CENTER_X + 250
+            if arrow_type == 0:  # Up
+                self.x = base_x
+            elif arrow_type == 1:  # Right
+                self.x = base_x + 60
+            elif arrow_type == 2:  # Down
+                self.x = base_x
+            else:  # Left
+                self.x = base_x - 60
+        
+        self.y = arrow_spawn_y
+        self.target_y = target_y
+        self.hit = False
+        self.missed = False
+        self.hit_quality = ""  # "PERFECT", "GOOD", "OK", "MISS"
+        self.alpha = 255
+        
+    def update(self):
+        if not self.hit and not self.missed:
+            self.y += arrow_speed
+            
+            # Check if arrow has passed the target zone
+            if self.y > self.target_y + MISS_WINDOW:
+                self.missed = True
+                self.hit_quality = "MISS"
+                return "MISS"
+        return None
+    
+    def check_hit(self, timing_offset):
+        """Check if arrow was hit within timing window"""
+        distance = abs(self.y - self.target_y)
+        
+        if distance <= PERFECT_WINDOW:
+            self.hit = True
+            self.hit_quality = "PERFECT"
+            return "PERFECT"
+        elif distance <= GREAT_WINDOW:
+            self.hit = True
+            self.hit_quality = "GOOD"
+            return "GOOD"
+        elif distance <= GOOD_WINDOW:
+            self.hit = True
+            self.hit_quality = "OK"
+            return "OK"
+        else:
+            return None
+    
+    def draw(self, screen):
+        if not self.hit and not self.missed:
+            arrow_images = ["up", "right", "down", "left"]
+            arrow_image = arrow_images[self.arrow_type]
+            
+            # Special arrows glow gold
+            if self.is_special:
+                # Draw golden glow
+                for i in range(3):
+                    glow_size = 25 + i * 5
+                    screen.draw.filled_circle((int(self.x), int(self.y)), glow_size, (255, 215, 0, 50))
+            
+            arrow_actor = Actor(arrow_image)
+            arrow_actor.pos = self.x, self.y
+            arrow_actor.draw()
+            
+            # Draw "2X" on special arrows
+            if self.is_special:
+                screen.draw.text("2X", center=(self.x, self.y), fontsize=20, color=(255, 215, 0))
+
+class RatingParticle:
+    def __init__(self, x, y, text, color, size=48):
+        self.x = x
+        self.y = y
+        self.text = text
+        self.color = color
+        self.size = size
+        self.life = 60
+        self.max_life = 60
+        self.velocity_y = -3
+        
+    def update(self):
+        self.y += self.velocity_y
+        self.velocity_y += 0.1
+        self.life -= 1
+        
+    def draw(self, screen):
+        if self.life > 0:
+            alpha = self.life / self.max_life
+            # Draw with some glow effect
+            for i in range(3):
+                glow_size = self.size + (3-i)*2
+                glow_alpha = alpha * (0.3 - i*0.1)
+                if glow_alpha > 0:
+                    screen.draw.text(self.text,
+                                   center=(self.x, self.y),
+                                   fontsize=int(glow_size),
+                                   color=self.color)
+            
+            screen.draw.text(self.text,
+                           center=(self.x, self.y),
+                           fontsize=int(self.size),
+                           color=self.color)
+
+# Available songs list with background support
+AVAILABLE_SONGS = [
+    {"name": "Jump", "file": "jump", "artist": "Blackpink","difficulty": "⭐⭐⭐⭐", "bpm": 128, "background": "jump_bg"},
+    {"name": "Golden", "file": "golden", "artist": "Hunter/x", "difficulty": "⭐⭐⭐⭐","bpm": 120, "background": "golden_bg"},
+    {"name": "Soda Pop", "file": "soda_pop", "artist": "Hunter/x","difficulty": "⭐⭐⭐⭐", "bpm": 135, "background": "soda_pop_bg"},
+    {"name": "This Is", "file": "this_is", "artist": "TWICE", "difficulty": "⭐⭐⭐⭐", "bpm": 140, "background": "this_is_bg"},
+    {"name": "Super Shy", "file": "super_shy", "artist": "NewJeans","difficulty": "⭐⭐⭐⭐", "bpm": 125, "background": "super_shy_bg"},
+    {"name": "Love Insane", "file": "love_insane", "artist": "Max", "difficulty": "⭐⭐⭐⭐", "bpm": 150, "background": "love_insane_bg"},
+    {"name": "I Like to Move It", "file": "i_like_to_move_it", "artist": "King Julian", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "move_it_bg"},
+    {"name": "Road Song", "file": "spongebob", "artist": "Spongebob", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "spongebob_bg"},
+    {"name": "Super Tuna", "file": "super_tuna", "artist": "Jin", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "super_tuna_bg"},
+    {"name": "Rockstar", "file": "rockstar", "artist": "Lisa", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "rock_star_bg"},
+    {"name": "Chest Pain (I Love)", "file": "chest_pain", "artist": "Malcom Todd", "difficulty": "⭐⭐⭐⭐", "bpm": 145, "background": "chest_pain_bg"},
+    {"name": "Gangnam Style", "file": "gangnam_style", "artist": "PSY","difficulty": "⭐⭐⭐⭐",  "bpm": 145, "background": "gangnam_style_bg"},
+]
+
+# Modern color palette
+modern_colors = [
+    (255, 51, 153),   # Electric Pink
+    (0, 255, 127),    # Spring Green
+    (255, 140, 0),    # Dark Orange
+    (138, 43, 226),   # Blue Violet
+    (30, 144, 255),   # Dodger Blue
+    (255, 215, 0),    # Gold
+    (255, 69, 0),     # Red Orange
+    (147, 112, 219),  # Medium Purple
+    (0, 206, 209),    # Dark Turquoise
+    (255, 20, 147),   # Deep Pink
+]
+
+# Rating colors with better visibility
+RATING_COLORS = {
+    "PERFECT": (255, 215, 0),    # Gold
+    "GOOD": (0, 255, 0),          # Bright Green (changed from 127 to 0 for better visibility)
+    "OK": (255, 165, 0),          # Orange (changed from 140 to 165 for better visibility)
+    "MISS": (255, 0, 0),          # Bright Red (changed from 69 to 0 for better visibility)
+}
+
+current_theme_color = choice(modern_colors)
+
+# Helper function to clamp RGB values
+def clamp_color(value):
+    return max(0, min(255, int(value)))
+
+# Enhanced Modern Particle classes
+class ModernParticle:
+    def __init__(self, x=None, y=None):
+        self.x = x if x else randint(0, WIDTH)
+        self.y = y if y else randint(0, HEIGHT)
+        self.speed_x = randint(-3, 3)
+        self.speed_y = randint(-4, -1)
+        self.size = randint(2, 6)
+        self.color = choice(modern_colors)
+        self.alpha = randint(150, 255)
+        self.life = randint(80, 150)
+        self.max_life = self.life
+        self.glow = randint(3, 8)
+        
+    def update(self):
+        self.x += self.speed_x
+        self.y += self.speed_y
+        self.life -= 1
+        self.alpha = int((self.life / self.max_life) * 255)
+        self.glow = max(1, self.glow - 0.1)
+        
+        if self.life <= 0 or self.y < -10:
+            self.reset()
+    
+    def reset(self):
+        self.x = randint(0, WIDTH)
+        self.y = HEIGHT + 10
+        self.speed_x = randint(-3, 3)
+        self.speed_y = randint(-4, -1)
+        self.color = choice(modern_colors)
+        self.life = randint(80, 150)
+        self.max_life = self.life
+        self.glow = randint(3, 8)
+
+class ScoreParticle:
+    def __init__(self, x, y, text):
+        self.x = x
+        self.y = y
+        self.text = text
+        self.life = 80
+        self.color = choice(modern_colors)
+        self.size = 52
+        self.glow = 10
+        
+    def update(self):
+        self.y -= 1.5
+        self.life -= 1
+        self.size = max(24, self.size - 0.4)
+        self.glow = max(0, self.glow - 0.1)
+
+# Initialize particles
+for _ in range(60):
+    particles.append(ModernParticle())
+
+# Initialize dancer Actor
+dancer = Actor("dancer-start1")
+dancer.pos = CENTER_X + 5, CENTER_Y - 40
+
+up = Actor("up")
+up.pos = CENTER_X, CENTER_Y + 110
+right = Actor("right")
+right.pos = CENTER_X + 60, CENTER_Y + 170
+down = Actor("down")
+down.pos = CENTER_X, CENTER_Y + 230
+left = Actor("left")
+left.pos = CENTER_X - 60, CENTER_Y + 170
+
+# Character enhancement variables
+dancer_glow_time = 0
+dancer_pulse = 0
+character_aura_particles = []
+
+# Modern Aura particle class
+class ModernAuraParticle:
+    def __init__(self, x, y):
+        self.x = x + randint(-50, 50)
+        self.y = y + randint(-70, 70)
+        self.speed_x = randint(-2, 2)
+        self.speed_y = randint(-3, 0)
+        self.size = randint(1, 4)
+        self.color = choice(modern_colors)
+        self.life = randint(40, 80)
+        self.max_life = self.life
+        self.glow = randint(2, 6)
+        
+    def update(self):
+        self.x += self.speed_x
+        self.y += self.speed_y
+        self.life -= 1
+        self.glow = max(1, self.glow - 0.05)
+
+# Initialize character aura particles
+for _ in range(20):
+    character_aura_particles.append(ModernAuraParticle(dancer.x, dancer.y))
+
+# High Scores Screen
+def show_high_scores_screen(song_file=None):
+    """Display high scores screen for a specific song or all songs"""
+    global current_theme_color
+    
+    pygame.init()
+    window_width = 1000
+    window_height = 600
+    window = pygame.display.set_mode((window_width, window_height))
+    pygame.display.set_caption("🏆 HIGH SCORES 🏆")
+    
+    selected_song_index = 0
+    if song_file:
+        # Find the index of the current song
+        for i, song in enumerate(AVAILABLE_SONGS):
+            if song["file"] == song_file:
+                selected_song_index = i
+                break
+    
+    done = False
+    anim_time = 0
+    clock = pygame.time.Clock()
+    
+    while not done:
+        dt = clock.tick(60)
+        
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return "quit"
+                
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_LEFT:
+                    selected_song_index = (selected_song_index - 1) % len(AVAILABLE_SONGS)
+                    current_theme_color = choice(modern_colors)
+                    
+                elif event.key == pygame.K_RIGHT:
+                    selected_song_index = (selected_song_index + 1) % len(AVAILABLE_SONGS)
+                    current_theme_color = choice(modern_colors)
+                    
+                elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
+                    return "continue"
+                    
+                elif event.key == pygame.K_ESCAPE:
+                    return "continue"
+        
+        # Drawing
+        # Gradient background
+        for y in range(window_height):
+            progress = y / window_height
+            r = clamp_color(20 + 40 * math.sin(anim_time * 0.008 + progress * 2))
+            g = clamp_color(15 + 30 * math.cos(anim_time * 0.01 + progress * 1.5))
+            b = clamp_color(40 + 50 * math.sin(anim_time * 0.012 + progress * 3))
+            pygame.draw.line(window, (r, g, b), (0, y), (window_width, y))
+        
+        # Floating elements
+        for i in range(15):
+            x = int((anim_time * 1.5 + i * 40) % (window_width + 80))
+            y = 50 + i * 25 + int(10 * math.sin(anim_time * 0.015 + i * 0.3))
+            color = modern_colors[i % len(modern_colors)]
+            for glow in range(3):
+                glow_size = 4 + glow * 2
+                pygame.draw.circle(window, color, (x, y), glow_size)
+        
+        # Title
+        title_font = pygame.font.Font(None, 64)
+        title_text = "HIGH SCORES"
+        
+        title_bg = pygame.Rect(100, 20, window_width - 200, 70)
+        title_surface = pygame.Surface((title_bg.width, title_bg.height))
+        title_surface.set_alpha(120)
+        title_surface.fill((30, 30, 50))
+        window.blit(title_surface, title_bg)
+        pygame.draw.rect(window, (255, 215, 0), title_bg, 4, border_radius=25)
+        
+        for i, char in enumerate(title_text):
+            if char != " ":
+                offset = int(6 * math.sin(anim_time * 0.1 + i * 0.4))
+                color = modern_colors[i % len(modern_colors)]
+                char_surface = title_font.render(char, True, color)
+                char_x = 250 + i * 35
+                window.blit(char_surface, (char_x, 35 + offset))
+        
+        # Current song display
+        current_song = AVAILABLE_SONGS[selected_song_index]
+        song_font = pygame.font.Font(None, 36)
+        song_text = f"♪ {current_song['name']} - {current_song['artist']}"
+        song_surface = song_font.render(song_text, True, (255, 255, 150))
+        song_rect = song_surface.get_rect(center=(window_width // 2, 110))
+        window.blit(song_surface, song_rect)
+        
+        # Navigation arrows
+        arrow_font = pygame.font.Font(None, 48)
+        left_arrow = arrow_font.render("◄", True, (255, 255, 255))
+        window.blit(left_arrow, (150, 95))
+        right_arrow = arrow_font.render("►", True, (255, 255, 255))
+        window.blit(right_arrow, (window_width - 180, 95))
+        
+        # High scores table
+        scores_bg = pygame.Rect(100, 150, window_width - 200, 380)
+        scores_surface = pygame.Surface((scores_bg.width, scores_bg.height))
+        scores_surface.set_alpha(130)
+        scores_surface.fill((25, 25, 45))
+        window.blit(scores_surface, scores_bg)
+        pygame.draw.rect(window, current_theme_color, scores_bg, 3, border_radius=20)
+        
+        # Table headers
+        header_font = pygame.font.Font(None, 28)
+        headers = [("Rank", 120), ("Name", 280), ("Score", 480), ("Perfect", 620), ("Combo", 750)]
+        for header, x_pos in headers:
+            header_surface = header_font.render(header, True, (255, 215, 0))
+            window.blit(header_surface, (x_pos, 165))
+        
+        # Display scores
+        score_font = pygame.font.Font(None, 24)
+        song_scores = high_scores.get(current_song["file"], [])
+        
+        if song_scores:
+            for i, score_entry in enumerate(song_scores[:10]):
+                y_pos = 200 + i * 32
+                
+                # Rank with medal for top 3
+                if i == 0:
+                    rank_text = "🥇"
+                    rank_color = (255, 215, 0)
+                elif i == 1:
+                    rank_text = "🥈"
+                    rank_color = (192, 192, 192)
+                elif i == 2:
+                    rank_text = "🥉"
+                    rank_color = (205, 127, 50)
+                else:
+                    rank_text = f"{i + 1}"
+                    rank_color = (200, 200, 200)
+                
+                rank_surface = score_font.render(rank_text, True, rank_color)
+                window.blit(rank_surface, (130, y_pos))
+                
+                # Player name
+                name_surface = score_font.render(score_entry["name"], True, (255, 255, 255))
+                window.blit(name_surface, (200, y_pos))
+                
+                # Score
+                score_surface = score_font.render(str(score_entry["score"]), True, (100, 255, 100))
+                window.blit(score_surface, (460, y_pos))
+                
+                # Perfects
+                perfects_surface = score_font.render(str(score_entry.get("perfects", 0)), True, (255, 215, 0))
+                window.blit(perfects_surface, (620, y_pos))
+                
+                # Max combo
+                combo_surface = score_font.render(f"{score_entry.get('max_combo', 0)}x", True, (255, 150, 50))
+                window.blit(combo_surface, (750, y_pos))
+        else:
+            # No scores yet
+            no_scores_font = pygame.font.Font(None, 36)
+            no_scores_text = "No high scores yet! Be the first to play!"
+            no_scores_surface = no_scores_font.render(no_scores_text, True, (200, 200, 200))
+            no_scores_rect = no_scores_surface.get_rect(center=(window_width // 2, 340))
+            window.blit(no_scores_surface, no_scores_rect)
+        
+        # Instructions
+        instruction_font = pygame.font.Font(None, 22)
+        instructions = "← → Navigate Songs  •  ENTER to Continue  •  ESC to Return"
+        inst_surface = instruction_font.render(instructions, True, (220, 220, 255))
+        inst_rect = inst_surface.get_rect(center=(window_width // 2, 560))
+        window.blit(inst_surface, inst_rect)
+        
+        anim_time += 1
+        pygame.display.flip()
+    
+    return "continue"
+
+# Background loading functions
+def load_song_background(song_index):
+    """Load background image for the selected song"""
+    global current_background, custom_backgrounds_enabled
+    
+    song = AVAILABLE_SONGS[song_index]
+    bg_name = song.get("background", "default_bg")
+    
+    # Try to load the background image
+    try:
+        # Try to load as an Actor (for JPG/PNG files in images folder)
+        current_background = Actor(bg_name)
+        # Scale and position the background to cover the screen
+        current_background.pos = CENTER_X, CENTER_Y
+        
+        print(f"✅ Loaded background '{bg_name}' for {song['name']}")
+        custom_backgrounds_enabled = True
+        return True
+    except:
+        print(f"⚠️ No background image '{bg_name}.jpg' found for {song['name']}, using animated background")
+        current_background = None
+        custom_backgrounds_enabled = False
+        return False
+
+def get_song_background_theme(song_file):
+    """
+    Customize backgrounds with color themes for each song
+    """
+    backgrounds = {
+        "jump": {
+            "primary_color": (255, 51, 153),  # Pink theme
+            "secondary_color": (138, 43, 226),  # Purple
+            "particle_colors": [(255, 100, 200), (200, 100, 255)],
+            "pulse_intensity": 1.2,
+            "style": "energetic"
+        },
+        "golden": {
+            "primary_color": (255, 215, 0),  # Gold theme
+            "secondary_color": (255, 140, 0),  # Orange
+            "particle_colors": [(255, 200, 0), (255, 170, 0)],
+            "pulse_intensity": 0.8,
+            "style": "smooth"
+        },
+        "this_is": {
+            "primary_color": (30, 144, 255),  # Blue theme
+            "secondary_color": (0, 206, 209),  # Cyan
+            "particle_colors": [(100, 150, 255), (0, 255, 255)],
+            "pulse_intensity": 1.0,
+            "style": "cool"
+        },
+        "love_insane": {
+            "primary_color": (255, 69, 0),  # Red-orange theme
+            "secondary_color": (255, 20, 147),  # Deep pink
+            "particle_colors": [(255, 100, 100), (255, 0, 100)],
+            "pulse_intensity": 1.5,
+            "style": "intense"
+        },
+        "super_shy": {
+            "primary_color": (255, 182, 193),  # Light pink theme
+            "secondary_color": (255, 218, 185),  # Peach
+            "particle_colors": [(255, 200, 220), (255, 230, 200)],
+            "pulse_intensity": 0.6,
+            "style": "soft"
+        },
+        "soda_pop": {
+            "primary_color": (0, 255, 127),  # Spring green theme
+            "secondary_color": (255, 255, 0),  # Yellow
+            "particle_colors": [(100, 255, 100), (255, 255, 100)],
+            "pulse_intensity": 1.1,
+            "style": "bubbly"
+        },
+        "i_like_to_move_it": {
+            "primary_color": (147, 112, 219),  # Purple theme
+            "secondary_color": (255, 140, 0),  # Orange
+            "particle_colors": [(200, 150, 255), (255, 200, 100)],
+            "pulse_intensity": 1.4,
+            "style": "party"
+        }
+    }
+    
+    # Default theme if song not found
+    default = {
+        "primary_color": current_theme_color,
+        "secondary_color": (100, 100, 200),
+        "particle_colors": modern_colors[:2],
+        "pulse_intensity": 1.0,
+        "style": "default"
+    }
+    
+    return backgrounds.get(song_file, default)
+
+# Song Selection GUI with scrolling support (KEEPING YOUR ORIGINAL)
+def get_song_selection():
+    global selected_song, current_theme_color
+    
+    # Initialize pygame for the GUI
+    pygame.init()
+    window_width = 1000
+    window_height = 600
+    window = pygame.display.set_mode((window_width, window_height))
+    pygame.display.set_caption("🎵 SELECT YOUR SONG 🎵")
+    
+    selected_index = 0
+    done = False
+    anim_time = 0
+    mouse_hover_index = -1
+    preview_playing = False
+    
+    # Scrolling variables
+    scroll_offset = 0
+    max_visible_items = 5
+    item_height = 70
+    
+    # Initialize pygame mixer for song previews
+    pygame.mixer.init(frequency=22050, size=-16, channels=2, buffer=512)
+    pygame.mixer.music.set_volume(0.4)
+    
+    # Preview management variables
+    preview_start_time = 30.0
+    preview_duration = 10000
+    hover_delay = 500
+    hover_timer = 0
+    pending_preview_index = -1
+    
+    clock = pygame.time.Clock()
+    
+    while not done:
+        dt = clock.tick(60)
+        mouse_pos = pygame.mouse.get_pos()
+        
+        # Calculate scroll boundaries
+        total_songs = len(AVAILABLE_SONGS)
+        max_scroll = max(0, total_songs - max_visible_items)
+        
+        # Handle events
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.mixer.music.stop()
+                pygame.quit()
+                exit()
+                
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_UP:
+                    selected_index = (selected_index - 1) % len(AVAILABLE_SONGS)
+                    current_theme_color = choice(modern_colors)
+                    if selected_index < scroll_offset:
+                        scroll_offset = selected_index
+                    elif selected_index >= scroll_offset + max_visible_items:
+                        scroll_offset = selected_index - max_visible_items + 1
+                    pygame.mixer.music.stop()
+                    preview_playing = False
+                    
+                elif event.key == pygame.K_DOWN:
+                    selected_index = (selected_index + 1) % len(AVAILABLE_SONGS)
+                    current_theme_color = choice(modern_colors)
+                    if selected_index >= scroll_offset + max_visible_items:
+                        scroll_offset = min(max_scroll, selected_index - max_visible_items + 1)
+                    elif selected_index < scroll_offset:
+                        scroll_offset = selected_index
+                    pygame.mixer.music.stop()
+                    preview_playing = False
+                    
+                elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
+                    selected_song = AVAILABLE_SONGS[selected_index]["file"]
+                    pygame.mixer.music.stop()
+                    done = True
+                    return selected_index  # Return the index instead of just the file
+                    
+                elif event.key == pygame.K_ESCAPE:
+                    pygame.mixer.music.stop()
+                    pygame.quit()
+                    exit()
+                    
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                if event.button == 1:  # Left click
+                    list_start_y = 140
+                    for i in range(scroll_offset, min(scroll_offset + max_visible_items, len(AVAILABLE_SONGS))):
+                        display_index = i - scroll_offset
+                        y_pos = list_start_y + display_index * item_height
+                        song_rect = pygame.Rect(60, y_pos - 5, window_width - 120, item_height - 10)
+                        if song_rect.collidepoint(mouse_pos):
+                            selected_song = AVAILABLE_SONGS[i]["file"]
+                            pygame.mixer.music.stop()
+                            done = True
+                            return i  # Return the index
+                
+                elif event.button == 4:  # Scroll up
+                    scroll_offset = max(0, scroll_offset - 1)
+                elif event.button == 5:  # Scroll down
+                    scroll_offset = min(max_scroll, scroll_offset + 1)
+        
+        # Mouse hover detection
+        list_start_y = 140
+        current_hover_index = -1
+        
+        for i in range(scroll_offset, min(scroll_offset + max_visible_items, len(AVAILABLE_SONGS))):
+            display_index = i - scroll_offset
+            y_pos = list_start_y + display_index * item_height
+            song_rect = pygame.Rect(60, y_pos - 5, window_width - 120, item_height - 10)
+            if song_rect.collidepoint(mouse_pos):
+                current_hover_index = i
+                break
+        
+        if current_hover_index != mouse_hover_index:
+            mouse_hover_index = current_hover_index
+            if mouse_hover_index != -1:
+                selected_index = mouse_hover_index
+                current_theme_color = choice(modern_colors)
+                pending_preview_index = mouse_hover_index
+                hover_timer = hover_delay
+            else:
+                pending_preview_index = -1
+                hover_timer = 0
+                if preview_playing:
+                    pygame.mixer.music.fadeout(1000)
+                    preview_playing = False
+        
+        # Handle hover delay timer for preview
+        if pending_preview_index != -1 and hover_timer > 0:
+            hover_timer -= dt
+            if hover_timer <= 0:
+                try:
+                    song_file = AVAILABLE_SONGS[pending_preview_index]["file"]
+                    preview_path = f"music/{song_file}.ogg"
+                    pygame.mixer.music.stop()
+                    pygame.mixer.music.load(preview_path)
+                    pygame.mixer.music.play(start=preview_start_time)
+                    preview_playing = True
+                except (pygame.error, FileNotFoundError) as e:
+                    preview_playing = False
+                pending_preview_index = -1
+        
+        # Drawing code (YOUR ORIGINAL STYLE)
+        # Modern gradient background
+        for y in range(window_height):
+            progress = y / window_height
+            r = clamp_color(20 + 60 * math.sin(anim_time * 0.008 + progress * 2))
+            g = clamp_color(15 + 45 * math.cos(anim_time * 0.01 + progress * 1.5))
+            b = clamp_color(40 + 80 * math.sin(anim_time * 0.012 + progress * 3))
+            pygame.draw.line(window, (r, g, b), (0, y), (window_width, y))
+        
+        # Modern floating elements
+        for i in range(25):
+            x = int((anim_time * 1.2 + i * 32) % (window_width + 80))
+            y = 60 + i * 20 + int(15 * math.sin(anim_time * 0.015 + i * 0.3))
+            
+            if i % 4 == 0:
+                size = 4 + int(3 * math.sin(anim_time * 0.02 + i))
+                color = modern_colors[i % len(modern_colors)]
+                for glow in range(3):
+                    glow_size = size + glow * 2
+                    pygame.draw.circle(window, color, (x, y), glow_size)
+            else:
+                color = modern_colors[i % len(modern_colors)]
+                pygame.draw.circle(window, color, (x, y), 3)
+        
+        # Modern title
+        title_font = pygame.font.Font(None, 72)
+        title_text = "SELECT YOUR SONG"
+        
+        title_bg = pygame.Rect(50, 20, window_width - 100, 80)
+        title_surface = pygame.Surface((title_bg.width, title_bg.height))
+        title_surface.set_alpha(120)
+        title_surface.fill((30, 30, 50))
+        window.blit(title_surface, title_bg)
+        pygame.draw.rect(window, current_theme_color, title_bg, 3, border_radius=20)
+        
+        for i, char in enumerate(title_text):
+            if char != " ":
+                offset = int(8 * math.sin(anim_time * 0.1 + i * 0.3))
+                color = modern_colors[i % len(modern_colors)]
+                char_surface = title_font.render(char, True, color)
+                char_x = 90 + i * 28
+                window.blit(char_surface, (char_x, 45 + offset))
+        
+        # Song list with scrolling support
+        list_start_y = 140
+        
+        for i in range(scroll_offset, min(scroll_offset + max_visible_items, len(AVAILABLE_SONGS))):
+            song = AVAILABLE_SONGS[i]
+            display_index = i - scroll_offset
+            y_pos = list_start_y + display_index * item_height
+            
+            is_hovered = (mouse_hover_index == i)
+            is_selected = (i == selected_index)
+            is_previewing = (preview_playing and selected_index == i)
+            
+            if is_selected or is_hovered:
+                selection_rect = pygame.Rect(60, y_pos - 5, window_width - 120, item_height - 10)
+                
+                if is_hovered and not is_selected:
+                    glow_intensity = int(120 + 30 * math.sin(anim_time * 0.2))
+                    glow_color = (255, 255, 100)
+                elif is_previewing:
+                    glow_intensity = int(150 + 50 * math.sin(anim_time * 0.3))
+                    glow_color = (100, 255, 100)
+                else:
+                    glow_intensity = int(100 + 50 * math.sin(anim_time * 0.15))
+                    glow_color = current_theme_color
+                
+                for glow in range(5):
+                    glow_rect = pygame.Rect(selection_rect.x - glow * 3, selection_rect.y - glow * 2,
+                                          selection_rect.width + glow * 6, selection_rect.height + glow * 4)
+                    glow_surface = pygame.Surface((glow_rect.width, glow_rect.height))
+                    glow_surface.set_alpha(max(20, glow_intensity - glow * 20))
+                    glow_surface.fill(glow_color)
+                    window.blit(glow_surface, glow_rect)
+                
+                selection_surface = pygame.Surface((selection_rect.width, selection_rect.height))
+                selection_surface.set_alpha(150 if is_selected else 100)
+                selection_surface.fill((40, 40, 70) if is_selected else (60, 60, 40))
+                window.blit(selection_surface, selection_rect)
+                
+                pygame.draw.rect(window, glow_color, selection_rect, 3, border_radius=20)
+            
+            # Song information
+            name_font = pygame.font.Font(None, 38)
+            artist_font = pygame.font.Font(None, 26)
+            
+            if is_previewing:
+                name_color = (100, 255, 100)
+                artist_color = (150, 255, 150)
+            elif is_hovered:
+                name_color = (255, 255, 150)
+                artist_color = (200, 200, 255)
+            elif is_selected:
+                name_color = (255, 255, 255)
+                artist_color = (180, 180, 255)
+            else:
+                name_color = (200, 200, 220)
+                artist_color = (140, 140, 160)
+            
+            name_surface = name_font.render(f"♪ {song['name']}", True, name_color)
+            window.blit(name_surface, (80, y_pos))
+            
+            artist_surface = artist_font.render(f"by {song['artist']}", True, artist_color)
+            window.blit(artist_surface, (80, y_pos + 30))
+            
+            difficulty_surface = pygame.font.Font(None, 30).render(song['difficulty'], True, current_theme_color)
+            window.blit(difficulty_surface, (window_width - 180, y_pos + 15))
+        
+        # Instructions
+        instruction_panel = pygame.Rect(50, window_height - 120, window_width - 100, 100)
+        panel_surface = pygame.Surface((instruction_panel.width, instruction_panel.height))
+        panel_surface.set_alpha(100)
+        panel_surface.fill((20, 20, 40))
+        window.blit(panel_surface, instruction_panel)
+        pygame.draw.rect(window, current_theme_color, instruction_panel, 2, border_radius=15)
+        
+        instruction_font = pygame.font.Font(None, 24)
+        instructions = [
+            "🖱️ Hover to preview • Scroll wheel or ↑↓ to navigate",
+            "⏎ Press ENTER or Click to Select • ⎋ ESC to Exit",
+            f"🎵 {'Now Playing Preview' if preview_playing else 'Hover to hear previews'}"
+        ]
+        
+        for i, instruction in enumerate(instructions):
+            color = (100, 255, 100) if i == 2 and preview_playing else (220, 220, 255)
+            text = instruction_font.render(instruction, True, color)
+            window.blit(text, (70, window_height - 100 + i * 25))
+        
+        anim_time += 1
+        pygame.display.flip()
+    
+    return selected_index
+
+# Game Over Menu (KEEPING YOUR ORIGINAL)
+def show_game_over_menu():
+    global current_theme_color, song_ended, score, score1, p1_name, p2_name
+    global p1_perfect_moves, p1_good_moves, p1_ok_moves, p1_miss_moves, p1_max_combo
+    global p2_perfect_moves, p2_good_moves, p2_ok_moves, p2_miss_moves, p2_max_combo
+    global selected_song, selected_song_index
+    
+    # Add scores to high scores
+    if selected_song and selected_song_index < len(AVAILABLE_SONGS):
+        song_file = AVAILABLE_SONGS[selected_song_index]["file"]
+        
+        # Add Player 1's score
+        p1_position = add_high_score(song_file, p1_name, score, p1_perfect_moves, p1_max_combo)
+        # Add Player 2's score
+        p2_position = add_high_score(song_file, p2_name, score1, p2_perfect_moves, p2_max_combo)
+        
+        # Check if either player got a high score
+        new_high_score = p1_position or p2_position
+    else:
+        new_high_score = False
+        p1_position = None
+        p2_position = None
+    
+    pygame.init()
+    window_width = 1000
+    window_height = 600
+    window = pygame.display.set_mode((window_width, window_height))
+    pygame.display.set_caption("🎵 GAME OVER 🎵")
+    
+    selected_option = 0
+    done = False
+    anim_time = 0
+    
+    clock = pygame.time.Clock()
+    
+    while not done:
+        dt = clock.tick(60)
+        mouse_pos = pygame.mouse.get_pos()
+        
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return "quit"
+                
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_UP:
+                    selected_option = (selected_option - 1) % 3  # Now 3 options
+                    current_theme_color = choice(modern_colors)
+                    
+                elif event.key == pygame.K_DOWN:
+                    selected_option = (selected_option + 1) % 3  # Now 3 options
+                    current_theme_color = choice(modern_colors)
+                    
+                elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
+                    if selected_option == 0:
+                        return "play_again"
+                    elif selected_option == 1:
+                        # Show high scores then return to this menu
+                        show_high_scores_screen(selected_song)
+                    else:
+                        return "quit"
+                    
+                elif event.key == pygame.K_ESCAPE:
+                    return "quit"
+                    
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                play_again_rect = pygame.Rect(100, 450, 180, 60)
+                high_scores_rect = pygame.Rect(310, 450, 180, 60)
+                quit_rect = pygame.Rect(520, 450, 180, 60)
+                
+                if play_again_rect.collidepoint(mouse_pos):
+                    return "play_again"
+                elif high_scores_rect.collidepoint(mouse_pos):
+                    show_high_scores_screen(selected_song)
+                elif quit_rect.collidepoint(mouse_pos):
+                    return "quit"
+        
+        # Mouse hover detection
+        play_again_rect = pygame.Rect(100, 450, 180, 60)
+        high_scores_rect = pygame.Rect(310, 450, 180, 60)
+        quit_rect = pygame.Rect(520, 450, 180, 60)
+        
+        if play_again_rect.collidepoint(mouse_pos):
+            selected_option = 0
+        elif high_scores_rect.collidepoint(mouse_pos):
+            selected_option = 1
+        elif quit_rect.collidepoint(mouse_pos):
+            selected_option = 2
+        
+        # Drawing
+        for y in range(window_height):
+            progress = y / window_height
+            r = clamp_color(20 + 40 * math.sin(anim_time * 0.008 + progress * 2))
+            g = clamp_color(15 + 30 * math.cos(anim_time * 0.01 + progress * 1.5))
+            b = clamp_color(40 + 50 * math.sin(anim_time * 0.012 + progress * 3))
+            pygame.draw.line(window, (r, g, b), (0, y), (window_width, y))
+        
+        for i in range(20):
+            x = int((anim_time * 1.5 + i * 40) % (window_width + 80))
+            y = 50 + i * 25 + int(10 * math.sin(anim_time * 0.015 + i * 0.3))
+            color = modern_colors[i % len(modern_colors)]
+            
+            for glow in range(3):
+                glow_size = 4 + glow * 2
+                pygame.draw.circle(window, color, (x, y), glow_size)
+        
+        # Game Over Title
+        title_font = pygame.font.Font(None, 72)
+        title_text = "DANCE COMPLETE!"
+        
+        title_bg = pygame.Rect(100, 30, window_width - 200, 80)
+        title_surface = pygame.Surface((title_bg.width, title_bg.height))
+        title_surface.set_alpha(120)
+        title_surface.fill((30, 30, 50))
+        window.blit(title_surface, title_bg)
+        pygame.draw.rect(window, current_theme_color, title_bg, 4, border_radius=25)
+        
+        for i, char in enumerate(title_text):
+            if char != " ":
+                offset = int(6 * math.sin(anim_time * 0.1 + i * 0.4))
+                color = modern_colors[i % len(modern_colors)]
+                char_surface = title_font.render(char, True, color)
+                char_x = 120 + i * 32
+                window.blit(char_surface, (char_x, 50 + offset))
+        
+        # New High Score notification
+        if new_high_score:
+            hs_font = pygame.font.Font(None, 36)
+            if p1_position and p1_position <= 3:
+                hs_text = f"🏆 {p1_name} - NEW HIGH SCORE! #{p1_position} 🏆"
+                hs_color = (255, 215, 0)
+            elif p2_position and p2_position <= 3:
+                hs_text = f"🏆 {p2_name} - NEW HIGH SCORE! #{p2_position} 🏆"
+                hs_color = (255, 215, 0)
+            elif p1_position:
+                hs_text = f"⭐ {p1_name} made the leaderboard! #{p1_position} ⭐"
+                hs_color = (255, 255, 100)
+            else:
+                hs_text = f"⭐ {p2_name} made the leaderboard! #{p2_position} ⭐"
+                hs_color = (255, 255, 100)
+            
+            hs_pulse = int(36 + 6 * math.sin(anim_time * 0.3))
+            hs_surface = pygame.font.Font(None, hs_pulse).render(hs_text, True, hs_color)
+            hs_rect = hs_surface.get_rect(center=(window_width // 2, 120))
+            window.blit(hs_surface, hs_rect)
+        
+        # Performance Stats Display
+        stats_bg = pygame.Rect(50, 150, window_width - 100, 280)
+        stats_surface = pygame.Surface((stats_bg.width, stats_bg.height))
+        stats_surface.set_alpha(130)
+        stats_surface.fill((25, 25, 45))
+        window.blit(stats_surface, stats_bg)
+        pygame.draw.rect(window, current_theme_color, stats_bg, 3, border_radius=20)
+        
+        # Player 1 Stats
+        stats_font = pygame.font.Font(None, 24)
+        player_font = pygame.font.Font(None, 32)
+        score_font = pygame.font.Font(None, 42)
+        
+        # Player 1 Column
+        player1_text = player_font.render(f"🕺 {p1_name}", True, (255, 100, 150))
+        window.blit(player1_text, (100, 170))
+        
+        p1_score_text = score_font.render(f"Score: {score}", True, (255, 215, 0))
+        window.blit(p1_score_text, (100, 205))
+        
+        p1_stats = [
+            (f"PERFECT: {p1_perfect_moves}", RATING_COLORS["PERFECT"]),
+            (f"GOOD: {p1_good_moves}", RATING_COLORS["GOOD"]),
+            (f"OK: {p1_ok_moves}", RATING_COLORS["OK"]),
+            (f"MISS: {p1_miss_moves}", RATING_COLORS["MISS"]),
+            (f"Max Combo: {p1_max_combo}x", (147, 112, 219))
+        ]
+        
+        for i, (text, color) in enumerate(p1_stats):
+            stat_surface = stats_font.render(text, True, color)
+            window.blit(stat_surface, (100, 250 + i * 30))
+        
+        # Player 2 Column
+        player2_text = player_font.render(f"💃 {p2_name}", True, (100, 150, 255))
+        window.blit(player2_text, (550, 170))
+        
+        p2_score_text = score_font.render(f"Score: {score1}", True, (255, 215, 0))
+        window.blit(p2_score_text, (550, 205))
+        
+        p2_stats = [
+            (f"PERFECT: {p2_perfect_moves}", RATING_COLORS["PERFECT"]),
+            (f"GOOD: {p2_good_moves}", RATING_COLORS["GOOD"]),
+            (f"OK: {p2_ok_moves}", RATING_COLORS["OK"]),
+            (f"MISS: {p2_miss_moves}", RATING_COLORS["MISS"]),
+            (f"Max Combo: {p2_max_combo}x", (147, 112, 219))
+        ]
+        
+        for i, (text, color) in enumerate(p2_stats):
+            stat_surface = stats_font.render(text, True, color)
+            window.blit(stat_surface, (550, 250 + i * 30))
+        
+        # Option buttons (3 buttons now)
+        button_font = pygame.font.Font(None, 30)
+        
+        # Play Again button
+        play_again_bg = pygame.Rect(100, 450, 180, 60)
+        if selected_option == 0:
+            draw_button(window, play_again_bg, "🔄 PLAY AGAIN", button_font, 
+                       (100, 255, 100), anim_time, True)
+        else:
+            draw_button(window, play_again_bg, "🔄 PLAY AGAIN", button_font, 
+                       (120, 120, 140), anim_time, False)
+        
+        # High Scores button
+        high_scores_bg = pygame.Rect(310, 450, 180, 60)
+        if selected_option == 1:
+            draw_button(window, high_scores_bg, "🏆 HIGH SCORES", button_font, 
+                       (255, 215, 0), anim_time, True)
+        else:
+            draw_button(window, high_scores_bg, "🏆 HIGH SCORES", button_font, 
+                       (140, 140, 120), anim_time, False)
+        
+        # Quit button
+        quit_bg = pygame.Rect(520, 450, 180, 60)
+        if selected_option == 2:
+            draw_button(window, quit_bg, "❌ QUIT", button_font, 
+                       (255, 100, 100), anim_time, True)
+        else:
+            draw_button(window, quit_bg, "❌ QUIT", button_font, 
+                       (140, 120, 120), anim_time, False)
+        
+        if song_ended:
+            song_msg_font = pygame.font.Font(None, 28)
+            song_msg = song_msg_font.render("🎵 Song finished! 🎵", True, (255, 255, 100))
+            song_msg_rect = song_msg.get_rect(center=(window_width // 2, 540))
+            window.blit(song_msg, song_msg_rect)
+        
+        anim_time += 1
+        pygame.display.flip()
+    
+    return "quit"
+
+def draw_button(window, rect, text, font, color, anim_time, selected):
+    """Helper function to draw a button"""
+    if selected:
+        glow_intensity = int(120 + 40 * math.sin(anim_time * 0.2))
+        for glow in range(4):
+            glow_rect = pygame.Rect(rect.x - glow * 3, rect.y - glow * 2,
+                                  rect.width + glow * 6, rect.height + glow * 4)
+            glow_surface = pygame.Surface((glow_rect.width, glow_rect.height))
+            glow_surface.set_alpha(max(30, glow_intensity - glow * 25))
+            glow_surface.fill(color)
+            window.blit(glow_surface, glow_rect)
+        
+        button_surface = pygame.Surface((rect.width, rect.height))
+        button_surface.set_alpha(150)
+        if color == (100, 255, 100):
+            button_surface.fill((40, 70, 40))
+        elif color == (255, 215, 0):
+            button_surface.fill((70, 60, 40))
+        else:
+            button_surface.fill((70, 40, 40))
+        window.blit(button_surface, rect)
+        pygame.draw.rect(window, color, rect, 3, border_radius=20)
+        button_color = (255, 255, 255)
+    else:
+        button_surface = pygame.Surface((rect.width, rect.height))
+        button_surface.set_alpha(100)
+        button_surface.fill((40, 40, 60))
+        window.blit(button_surface, rect)
+        pygame.draw.rect(window, color, rect, 2, border_radius=20)
+        button_color = (200, 200, 220)
+    
+    text_surface = font.render(text, True, button_color)
+    text_rect = text_surface.get_rect(center=(rect.centerx, rect.centery))
+    window.blit(text_surface, text_rect)
+
+# Modern background system with custom background support
+def draw_modern_background():
+    global bg_time, beat_pulse, color_shift, current_theme_color
+    
+    # If custom background is loaded, draw it
+    if custom_backgrounds_enabled and current_background:
+        try:
+            # Draw the background image without any overlay
+            current_background.draw()
+        except:
+            # Fallback to procedural background if image fails
+            draw_procedural_background()
+    else:
+        draw_procedural_background()
+    
+    # Only draw score particles (no regular particles during gameplay)
+    for particle in score_particles[:]:
+        particle.update()
+        if particle.life > 0:
+            screen.draw.text(particle.text,
+                           center=(particle.x, particle.y),
+                           fontsize=int(particle.size),
+                           color=particle.color)
+        else:
+            score_particles.remove(particle)
+    
+    bg_time += 1
+
+def draw_procedural_background():
+    """Draw the animated procedural background"""
+    global bg_time, beat_pulse, color_shift, current_theme_color
+    
+    # Get theme for current song
+    theme = get_song_background_theme(selected_song) if selected_song else {"primary_color": current_theme_color, "secondary_color": (100, 100, 200), "pulse_intensity": 1.0}
+    pulse_intensity = theme.get("pulse_intensity", 1.0)
+    primary_color = theme.get("primary_color", current_theme_color)
+    
+    color_shift += 0.015
+    beat_pulse = math.sin(bg_time * 0.08) * 25 * pulse_intensity + 35
+    
+    for y in range(HEIGHT):
+        progress = y / HEIGHT
+        
+        r = clamp_color(15 + primary_color[0] * 0.2 + beat_pulse * 0.5 + 25 * math.sin(color_shift + progress * 2))
+        g = clamp_color(20 + primary_color[1] * 0.15 + beat_pulse * 0.3 + 20 * math.cos(color_shift * 1.2 + progress * 1.8))
+        b = clamp_color(35 + primary_color[2] * 0.25 + beat_pulse * 0.4 + 30 * math.sin(color_shift * 0.8 + progress * 2.2))
+        
+        screen.draw.line((0, y), (WIDTH, y), (r, g, b))
+    
+    for i in range(6):
+        angle = bg_time * 0.015 + i * 1.2
+        x = CENTER_X + 180 * math.cos(angle)
+        y = CENTER_Y + 120 * math.sin(angle)
+        size = int(15 + 10 * math.sin(bg_time * 0.025 + i))
+        color = modern_colors[i % len(modern_colors)]
+        
+        for glow in range(4):
+            glow_size = size + glow * 3
+            screen.draw.filled_circle((int(x), int(y)), glow_size, color)
+
+# Modern Player Names GUI (KEEPING YOUR ORIGINAL)
+def get_player_names_gui():
+    global player1_name, player2_name, current_theme_color, p1_name, p2_name
+    
+    pygame.init()
+    window_width = 1000
+    window_height = 600
+    window = pygame.display.set_mode((window_width, window_height))
+    pygame.display.set_caption("🕺 MODERN DANCE BATTLE 💃")
+    
+    input_box1 = pygame.Rect(window_width // 2 - 200, window_height // 2 - 60, 400, 50)
+    input_box2 = pygame.Rect(window_width // 2 - 200, window_height // 2 + 60, 400, 50)
+    
+    player1_name = ""
+    player2_name = ""
+    active1 = False
+    active2 = False
+    done = False
+    anim_time = 0
+    clock = pygame.time.Clock()
+    
+    while not done:
+        clock.tick(60)
+        
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                exit()
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                active1 = input_box1.collidepoint(event.pos)
+                active2 = input_box2.collidepoint(event.pos)
+            if event.type == pygame.KEYDOWN:
+                if active1:
+                    if event.key == pygame.K_RETURN:
+                        active1 = False
+                        active2 = True
+                    elif event.key == pygame.K_BACKSPACE:
+                        player1_name = player1_name[:-1]
+                    else:
+                        if len(player1_name) < 15:
+                            player1_name += event.unicode
+                elif active2:
+                    if event.key == pygame.K_RETURN:
+                        if player1_name.strip() and player2_name.strip():
+                            done = True
+                    elif event.key == pygame.K_BACKSPACE:
+                        player2_name = player2_name[:-1]
+                    else:
+                        if len(player2_name) < 15:
+                            player2_name += event.unicode
+        
+        # Modern gradient background
+        for y in range(window_height):
+            r = clamp_color(25 + 45 * math.sin(anim_time * 0.008 + y * 0.01))
+            g = clamp_color(15 + 35 * math.cos(anim_time * 0.006 + y * 0.008))
+            b = clamp_color(45 + 60 * math.sin(anim_time * 0.01 + y * 0.012))
+            pygame.draw.line(window, (r, g, b), (0, y), (window_width, y))
+        
+        # Modern floating elements
+        for i in range(15):
+            x = int((anim_time * 1.8 + i * 50) % (window_width + 80))
+            y = 80 + i * 30 + int(20 * math.sin(anim_time * 0.012 + i * 0.4))
+            color = modern_colors[i % len(modern_colors)]
+            
+            for glow in range(3):
+                glow_size = 6 + glow * 2
+                pygame.draw.circle(window, color, (x, y), glow_size)
+        
+        # Modern title with glassmorphism
+        title_bg = pygame.Rect(100, 60, window_width - 200, 120)
+        
+        title_surface = pygame.Surface((title_bg.width, title_bg.height))
+        title_surface.set_alpha(100)
+        title_surface.fill((25, 25, 45))
+        window.blit(title_surface, title_bg)
+        
+        pygame.draw.rect(window, current_theme_color, title_bg, 4, border_radius=25)
+        
+        title_font = pygame.font.Font(None, 64)
+        title_text = "DANCE BATTLE"
+        
+        for i, char in enumerate(title_text):
+            if char != " ":
+                color = modern_colors[i % len(modern_colors)]
+                offset = int(6 * math.sin(anim_time * 0.08 + i * 0.4))
+                char_surface = title_font.render(char, True, color)
+                char_x = 150 + i * 32
+                window.blit(char_surface, (char_x, 100 + offset))
+        
+        subtitle_font = pygame.font.Font(None, 32)
+        subtitle = subtitle_font.render("Enter Dancer Names", True, (200, 200, 255))
+        window.blit(subtitle, (window_width // 2 - 100, 140))
+        
+        # Modern input boxes
+        modern_glow_colors = [(255, 80, 150), (80, 150, 255)]
+        for i, (box, active, name) in enumerate([(input_box1, active1, player1_name),
+                                                (input_box2, active2, player2_name)]):
+            glow_color = modern_glow_colors[i]
+            
+            box_surface = pygame.Surface((box.width, box.height))
+            box_surface.set_alpha(120)
+            box_surface.fill((30, 30, 50))
+            window.blit(box_surface, box)
+            
+            if active:
+                glow_intensity = int(80 + 60 * math.sin(anim_time * 0.15))
+                for glow in range(5):
+                    glow_rect = pygame.Rect(box.x - glow * 2, box.y - glow,
+                                          box.width + glow * 4, box.height + glow * 2)
+                    glow_surface = pygame.Surface((glow_rect.width, glow_rect.height))
+                    glow_surface.set_alpha(max(20, glow_intensity - glow * 15))
+                    glow_surface.fill(glow_color)
+                    window.blit(glow_surface, glow_rect)
+                
+                pygame.draw.rect(window, glow_color, box, 3, border_radius=20)
+            else:
+                pygame.draw.rect(window, (100, 100, 120), box, 2, border_radius=20)
+            
+            label_font = pygame.font.Font(None, 28)
+            label_text = f"Player {i+1}" + (" 🕺" if i == 0 else " 💃")
+            label = label_font.render(label_text, True, glow_color)
+            window.blit(label, (box.x, box.y - 35))
+            
+            text_font = pygame.font.Font(None, 36)
+            text_surface = text_font.render(name, True, (255, 255, 255))
+            window.blit(text_surface, (box.x + 15, box.y + 12))
+            
+            if active:
+                cursor_x = box.x + 15 + text_surface.get_width()
+                pygame.draw.line(window, glow_color,
+                               (cursor_x, box.y + 8), (cursor_x, box.y + box.height - 8), 2)
+        
+        # Instructions
+        instruction_panel = pygame.Rect(100, window_height - 150, window_width - 200, 100)
+        
+        panel_surface = pygame.Surface((instruction_panel.width, instruction_panel.height))
+        panel_surface.set_alpha(110)
+        panel_surface.fill((20, 20, 40))
+        window.blit(panel_surface, instruction_panel)
+        pygame.draw.rect(window, current_theme_color, instruction_panel, 3, border_radius=20)
+        
+        instruction_font = pygame.font.Font(None, 24)
+        instructions = [
+            "Player 1: WASD Keys  •  Player 2: Arrow Keys",
+            "Press ENTER after each name to continue",
+            "Get ready to show your moves!"
+        ]
+        
+        for i, instruction in enumerate(instructions):
+            text = instruction_font.render(instruction, True, (220, 220, 255))
+            text_rect = text.get_rect(center=(window_width // 2, window_height - 120 + i * 25))
+            window.blit(text, text_rect)
+        
+        anim_time += 1
+        pygame.display.flip()
+    
+    # Set the names globally
+    p1_name = player1_name if player1_name.strip() else "Player 1"
+    p2_name = player2_name if player2_name.strip() else "Player 2"
+
+def calculate_score_for_rating(rating, combo):
+    """Calculate score based on rating and combo multiplier"""
+    base_scores = {
+        "PERFECT": 100,
+        "GOOD": 50,
+        "OK": 25,
+        "MISS": 0
+    }
+    return base_scores.get(rating, 0) * min(combo, 8)  # Max 8x combo multiplier
+
+def show_rating(player, rating):
+    """Display enhanced rating feedback for a player's move"""
+    global p1_last_rating, p1_rating_timer, p2_last_rating, p2_rating_timer
+    global p1_combo, p2_combo, p1_max_combo, p2_max_combo
+    global p1_perfect_moves, p1_good_moves, p1_ok_moves, p1_miss_moves
+    global p2_perfect_moves, p2_good_moves, p2_ok_moves, p2_miss_moves
+    global score, score1, score_particles
+    
+    if player == 1:
+        p1_last_rating = rating
+        p1_rating_timer = 30
+        
+        # Update combo with visual feedback
+        if rating != "MISS":
+            p1_combo += 1
+            p1_max_combo = max(p1_max_combo, p1_combo)
+            
+            # Add combo milestone particles
+            if p1_combo in [5, 10, 20, 30, 50]:
+                for _ in range(10):
+                    particles.append(ModernParticle(CENTER_X - 250, CENTER_Y - 100))
+        else:
+            if p1_combo > 5:  # Lost a good combo
+                # Add "combo break" visual effect
+                for _ in range(5):
+                    particle = ModernParticle(CENTER_X - 250, CENTER_Y - 100)
+                    particle.color = (255, 69, 0)  # Red for combo break
+                    particles.append(particle)
+            p1_combo = 0
+        
+        # Update move counts
+        if rating == "PERFECT":
+            p1_perfect_moves += 1
+            points = 100
+        elif rating == "GOOD":
+            p1_good_moves += 1
+            points = 50
+        elif rating == "OK":
+            p1_ok_moves += 1
+            points = 25
+        else:
+            p1_miss_moves += 1
+            points = 0
+        
+        # Calculate score with combo multiplier
+        combo_multiplier = min(p1_combo, 8)
+        if combo_multiplier > 1:
+            points = points * combo_multiplier
+            # Show combo multiplier
+            score_particles.append(ScoreParticle(CENTER_X - 250, CENTER_Y + 250, f"{combo_multiplier}x"))
+        
+        score += points
+        
+        # Only create rating particle if NOT a MISS (to reduce distraction)
+        if rating != "MISS":
+            x = CENTER_X - 250
+            y = CENTER_Y + 250  # Below the arrow targets
+            color = RATING_COLORS[rating]
+            rating_particles.append(RatingParticle(x, y, rating, color))
+        
+        # Add score popup if points earned
+        if points > 0:
+            score_particles.append(ScoreParticle(CENTER_X - 250 + 50, CENTER_Y + 220, f"+{points}"))
+        
+    else:  # Player 2
+        p2_last_rating = rating
+        p2_rating_timer = 30
+        
+        # Update combo with visual feedback
+        if rating != "MISS":
+            p2_combo += 1
+            p2_max_combo = max(p2_max_combo, p2_combo)
+            
+            # Add combo milestone particles
+            if p2_combo in [5, 10, 20, 30, 50]:
+                for _ in range(10):
+                    particles.append(ModernParticle(CENTER_X + 250, CENTER_Y - 100))
+        else:
+            if p2_combo > 5:  # Lost a good combo
+                # Add "combo break" visual effect
+                for _ in range(5):
+                    particle = ModernParticle(CENTER_X + 250, CENTER_Y - 100)
+                    particle.color = (255, 69, 0)  # Red for combo break
+                    particles.append(particle)
+            p2_combo = 0
+        
+        # Update move counts
+        if rating == "PERFECT":
+            p2_perfect_moves += 1
+            points = 100
+        elif rating == "GOOD":
+            p2_good_moves += 1
+            points = 50
+        elif rating == "OK":
+            p2_ok_moves += 1
+            points = 25
+        else:
+            p2_miss_moves += 1
+            points = 0
+        
+        # Calculate score with combo multiplier
+        combo_multiplier = min(p2_combo, 8)
+        if combo_multiplier > 1:
+            points = points * combo_multiplier
+            # Show combo multiplier
+            score_particles.append(ScoreParticle(CENTER_X + 250, CENTER_Y + 250, f"{combo_multiplier}x"))
+        
+        score1 += points
+        
+        # Only create rating particle if NOT a MISS (to reduce distraction)
+        if rating != "MISS":
+            x = CENTER_X + 250
+            y = CENTER_Y + 250  # Below the arrow targets
+            color = RATING_COLORS[rating]
+            rating_particles.append(RatingParticle(x, y, rating, color))
+        
+        # Add score popup if points earned
+        if points > 0:
+            score_particles.append(ScoreParticle(CENTER_X + 250 + 50, CENTER_Y + 220, f"+{points}"))
+
+selected_song_index = 0  # Add this global variable
+
+def spawn_arrows():
+    """Continuously spawn arrows based on BPM - only ONE arrow at a time per player"""
+    global p1_arrow_track, p2_arrow_track, song_playing, game_over, special_move_active
+    
+    if not song_playing or game_over:
+        return
+    
+    # Check if song is still playing before spawning more arrows
+    try:
+        import pygame.mixer
+        if not pygame.mixer.music.get_busy():
+            # Song has ended, stop spawning
+            global song_ended
+            song_ended = True
+            song_playing = False
+            game_over = True
+            return
+    except:
+        pass
+    
+    # Check if there are arrows too close to spawn position (prevent overlap)
+    # This ensures arrows are spaced out and never appear simultaneously
+    MIN_ARROW_SPACING = 100  # Minimum pixel distance between arrows
+    
+    can_spawn_p1 = True
+    can_spawn_p2 = True
+    
+    # Check Player 1's track for recent arrows
+    for arrow in p1_arrow_track:
+        if arrow.y < (arrow_spawn_y + MIN_ARROW_SPACING):
+            can_spawn_p1 = False
+            break
+    
+    # Check Player 2's track for recent arrows
+    for arrow in p2_arrow_track:
+        if arrow.y < (arrow_spawn_y + MIN_ARROW_SPACING):
+            can_spawn_p2 = False
+            break
+    
+    # Only spawn if there's enough space
+    if not can_spawn_p1 and not can_spawn_p2:
+        # Try again soon if both tracks are blocked
+        clock.schedule(spawn_arrows, 0.2)
+        return
+    
+    # Determine if this should be a special arrow
+    is_special = special_move_active
+    
+    # Spawn for Player 1 if there's space
+    if can_spawn_p1:
+        # Generate a single arrow for Player 1
+        p1_arrow_type = randint(0, 3)
+        
+        # Get target Y position for Player 1's arrow
+        if p1_arrow_type == 0:  # Up
+            p1_target_y = CENTER_Y + 50
+        elif p1_arrow_type == 1:  # Right
+            p1_target_y = CENTER_Y + 110
+        elif p1_arrow_type == 2:  # Down
+            p1_target_y = CENTER_Y + 170
+        else:  # Left
+            p1_target_y = CENTER_Y + 110
+        
+        # Create single arrow for Player 1
+        p1_arrow = DDRArrow(p1_arrow_type, 1, p1_target_y, is_special)
+        p1_arrow_track.append(p1_arrow)
+    
+    # Spawn for Player 2 if there's space
+    if can_spawn_p2:
+        # Generate a single arrow for Player 2 (can be same or different from P1)
+        p2_arrow_type = randint(0, 3)
+        
+        # Get target Y position for Player 2's arrow
+        if p2_arrow_type == 0:  # Up
+            p2_target_y = CENTER_Y + 50
+        elif p2_arrow_type == 1:  # Right
+            p2_target_y = CENTER_Y + 110
+        elif p2_arrow_type == 2:  # Down
+            p2_target_y = CENTER_Y + 170
+        else:  # Left
+            p2_target_y = CENTER_Y + 110
+        
+        # Create single arrow for Player 2
+        p2_arrow = DDRArrow(p2_arrow_type, 2, p2_target_y, is_special)
+        p2_arrow_track.append(p2_arrow)
+    
+    # Schedule next arrow spawn based on BPM
+    if selected_song_index < len(AVAILABLE_SONGS):
+        current_song = AVAILABLE_SONGS[selected_song_index]
+        bpm = current_song.get("bpm", 120)
+        # Increased interval to ensure better spacing
+        spawn_interval = 60.0 / bpm * 2.0  # Increased from 1.5 to 2.0 for better spacing
+    else:
+        spawn_interval = 1.0
+    
+    # Only schedule next spawn if song is still playing
+    if song_playing and not game_over:
+        clock.schedule(spawn_arrows, spawn_interval)
+
+def handle_special_moves():
+    """Handle special move timing"""
+    global special_move_active, special_move_countdown, next_special_move_time, song_playing, game_over
+    
+    if not song_playing or game_over:
+        return  # Stop if game is not playing
+    
+    # Check if music is still playing
+    try:
+        import pygame.mixer
+        if not pygame.mixer.music.get_busy():
+            return  # Stop special moves if song ended
+    except:
+        pass
+    
+    current_time = time.time()
+    
+    # Check if it's time for a special move
+    if current_time >= next_special_move_time:
+        # Start countdown
+        special_move_countdown = 3
+        clock.schedule(activate_special_move, 3)
+        
+        # Schedule next special move (every 15-25 seconds)
+        next_special_move_time = current_time + randint(15, 25)
+    
+    # Only schedule next check if still playing
+    if song_playing and not game_over:
+        clock.schedule(handle_special_moves, 1)
+
+def activate_special_move():
+    """Activate special move mode"""
+    global special_move_active, special_move_countdown
+    
+    special_move_countdown = 0
+    special_move_active = True
+    
+    # Special moves last for 5 seconds
+    clock.schedule(deactivate_special_move, 5)
+
+def deactivate_special_move():
+    """Deactivate special move mode"""
+    global special_move_active
+    special_move_active = False
+
+def draw():
+    global game_over, say_dance, count, show_countdown, winner_name
+    global song_playing, song_ended
+    global p1_active, p2_active
+    global p1_rating_timer, p2_rating_timer, p1_combo, p2_combo
+    global rating_particles, special_move_active, special_move_countdown
+    
+    if not game_over and not song_ended:
+        screen.clear()
+        draw_modern_background()
+        
+        # Update rating timers
+        if p1_rating_timer > 0:
+            p1_rating_timer -= 1
+        if p2_rating_timer > 0:
+            p2_rating_timer -= 1
+        
+        # Update and draw rating particles with enhanced effects
+        for particle in rating_particles[:]:
+            particle.update()
+            if particle.life > 0:
+                particle.draw(screen)
+            else:
+                rating_particles.remove(particle)
+        
+        # Draw target zones with enhanced pulsing effect
+        pulse = abs(math.sin(bg_time * 0.1)) * 10
+        
+        # Player 1 target zones with combo glow
+        combo_glow_p1 = min(p1_combo * 2, 20)
+        for arrow_type, actor in enumerate([p1_up, p1_right, p1_down, p1_left]):
+            actor.draw()
+            # Enhanced target zone with combo effect
+            if p1_combo > 0:
+                screen.draw.circle((int(actor.pos[0]), int(actor.pos[1])), 
+                                 int(35 + pulse + combo_glow_p1), (255, 215, 0, 50))
+            screen.draw.circle((int(actor.pos[0]), int(actor.pos[1])), int(30 + pulse), (255, 255, 255))
+            screen.draw.circle((int(actor.pos[0]), int(actor.pos[1])), int(32 + pulse), (200, 200, 200))
+        
+        # Player 2 target zones with combo glow
+        combo_glow_p2 = min(p2_combo * 2, 20)
+        for arrow_type, actor in enumerate([p2_up, p2_right, p2_down, p2_left]):
+            actor.draw()
+            # Enhanced target zone with combo effect
+            if p2_combo > 0:
+                screen.draw.circle((int(actor.pos[0]), int(actor.pos[1])), 
+                                 int(35 + pulse + combo_glow_p2), (255, 215, 0, 50))
+            screen.draw.circle((int(actor.pos[0]), int(actor.pos[1])), int(30 + pulse), (255, 255, 255))
+            screen.draw.circle((int(actor.pos[0]), int(actor.pos[1])), int(32 + pulse), (200, 200, 200))
+        
+        # Draw falling arrows
+        for arrow in p1_arrow_track:
+            arrow.draw(screen)
+        
+        for arrow in p2_arrow_track:
+            arrow.draw(screen)
+        
+        # Draw dancers with combo effects
+        if p1_combo > 5:
+            # Draw aura around player 1 dancer for high combo
+            for i in range(3):
+                screen.draw.circle((int(p1_dancer.pos[0]), int(p1_dancer.pos[1])), 
+                                 40 + i * 10, (255, 215, 0, 30 - i * 10))
+        p1_dancer.draw()
+        
+        if p2_combo > 5:
+            # Draw aura around player 2 dancer for high combo
+            for i in range(3):
+                screen.draw.circle((int(p2_dancer.pos[0]), int(p2_dancer.pos[1])), 
+                                 40 + i * 10, (100, 200, 255, 30 - i * 10))
+        p2_dancer.draw()
+        
+        # Player 1 info with exact combo display from vet code
+        if p1_active:
+            screen.draw.text(f"{p1_name}",
+                           color="yellow", topleft=(10, 10), fontsize=30)
+            screen.draw.text(f"Score: {score}",
+                           color="yellow", topleft=(10, 50), fontsize=25)
+            screen.draw.text(f"Combo: {p1_combo}",
+                           color="orange", topleft=(10, 85), fontsize=20)
+        
+        # Player 2 info with exact combo display from vet code
+        if p2_active:
+            screen.draw.text(f"{p2_name}",
+                           color="cyan", topright=(WIDTH - 10, 10), fontsize=30)
+            screen.draw.text(f"Score: {score1}",
+                           color="cyan", topright=(WIDTH - 10, 50), fontsize=25)
+            screen.draw.text(f"Combo: {p2_combo}",
+                           color="lightblue", topright=(WIDTH - 10, 85), fontsize=20)
+        
+        # Special move indicator (show only whole seconds)
+        if special_move_countdown > 0:
+            countdown_display = int(special_move_countdown) + 1  # Round up to show whole seconds
+            countdown_text = f"⚡ SPECIAL IN {countdown_display} ⚡"
+            screen.draw.text(countdown_text, center=(CENTER_X, 100), 
+                           fontsize=40, color=(255, 215, 0))
+        
+        if special_move_active:
+            screen.draw.text("2X POINTS ACTIVE!", center=(CENTER_X, 140), 
+                           fontsize=35, color=(255, 255, 100))
+        
+        # Song info
+        if selected_song:
+            if selected_song_index < len(AVAILABLE_SONGS):
+                current_song_info = AVAILABLE_SONGS[selected_song_index]
+            else:
+                current_song_info = next((song for song in AVAILABLE_SONGS if song["file"] == selected_song), None)
+            if current_song_info:
+                screen.draw.text(f"♪ {current_song_info['name']}",
+                               color=(255, 255, 150), topleft=(20, HEIGHT - 70), fontsize=22)
+                screen.draw.text(f"by {current_song_info['artist']}",
+                               color=(180, 180, 220), topleft=(20, HEIGHT - 45), fontsize=16)
+
+def reset_dancer():
+    global game_over, song_ended
+    if not game_over and not song_ended:
+        p1_dancer.image = "p1_dancer"
+        p1_up.image = "up"
+        p1_right.image = "right"
+        p1_down.image = "down"
+        p1_left.image = "left"
+        
+        p2_dancer.image = "p2_dancer"
+        p2_up.image = "up"
+        p2_right.image = "right"
+        p2_down.image = "down"
+        p2_left.image = "left"
+
+def update_dancer(player, move):
+    if player == 1:
+        if move == 0:
+            p1_up.image = "up-lit"
+            p1_dancer.image = "p1_up" if "p1_up" in ["p1_up", "p1_right", "p1_down", "p1_left"] else "p1_dancer"
+        elif move == 1:
+            p1_right.image = "right-lit"
+            p1_dancer.image = "p1_right" if "p1_right" in ["p1_up", "p1_right", "p1_down", "p1_left"] else "p1_dancer"
+        elif move == 2:
+            p1_down.image = "down-lit"
+            p1_dancer.image = "p1_down" if "p1_down" in ["p1_up", "p1_right", "p1_down", "p1_left"] else "p1_dancer"
+        else:
+            p1_left.image = "left-lit"
+            p1_dancer.image = "p1_left" if "p1_left" in ["p1_up", "p1_right", "p1_down", "p1_left"] else "p1_dancer"
+    else:
+        if move == 0:
+            p2_up.image = "up-lit"
+            p2_dancer.image = "p2_up" if "p2_up" in ["p2_up", "p2_right", "p2_down", "p2_left"] else "p2_dancer"
+        elif move == 1:
+            p2_right.image = "right-lit"
+            p2_dancer.image = "p2_right" if "p2_right" in ["p2_up", "p2_right", "p2_down", "p2_left"] else "p2_dancer"
+        elif move == 2:
+            p2_down.image = "down-lit"
+            p2_dancer.image = "p2_down" if "p2_down" in ["p2_up", "p2_right", "p2_down", "p2_left"] else "p2_dancer"
+        else:
+            p2_left.image = "left-lit"
+            p2_dancer.image = "p2_left" if "p2_left" in ["p2_up", "p2_right", "p2_down", "p2_left"] else "p2_dancer"
+    
+    clock.schedule(reset_dancer, 0.3)
+
+def start_song():
+    global song_start_time, song_playing, selected_song, custom_backgrounds_enabled, current_background
+    global next_special_move_time
+    
+    # Load the appropriate background for the selected song
+    if selected_song_index < len(AVAILABLE_SONGS):
+        song = AVAILABLE_SONGS[selected_song_index]
+        bg_name = song.get("background", "default_bg")
+        
+        # Try to load the background image
+        try:
+            current_background = Actor(bg_name)
+            current_background.pos = CENTER_X, CENTER_Y
+            custom_backgrounds_enabled = True
+            print(f"✅ Loaded background '{bg_name}' for {song['name']}")
+        except:
+            print(f"⚠️ No background image '{bg_name}' found, using animated background")
+            current_background = None
+            custom_backgrounds_enabled = False
+            
+            # Update theme color based on song even if no background image
+            theme = get_song_background_theme(selected_song)
+            global current_theme_color
+            current_theme_color = theme.get("primary_color", choice(modern_colors))
+            
+            # Reset particles with new theme colors
+            for particle in particles:
+                particle.color = choice(theme.get("particle_colors", modern_colors))
+    
+    if selected_song:
+        try:
+            # Play song WITHOUT looping (removed loops parameter completely)
+            music.play_once(selected_song)  # Use play_once to ensure no looping
+            song_playing = True
+            song_start_time = pygame.time.get_ticks()
+            
+            # Start spawning arrows after a short delay
+            clock.schedule(spawn_arrows, 2)
+            
+            # Initialize special moves
+            next_special_move_time = time.time() + randint(10, 15)
+            clock.schedule(handle_special_moves, 1)
+            
+            # Schedule a check for when song ends (as backup)
+            clock.schedule(check_song_ended, 0.5)
+            
+            print(f"🎵 Playing: {selected_song} (no loop)")
+            if custom_backgrounds_enabled:
+                print(f"🖼️ Using custom background for enhanced experience")
+            else:
+                print(f"🎨 Using themed animated background")
+        except:
+            print(f"Could not play song: {selected_song}")
+            try:
+                music.play_once("jump")  # Fallback song without loop
+                song_playing = True
+                song_start_time = pygame.time.get_ticks()
+                clock.schedule(spawn_arrows, 2)
+                next_special_move_time = time.time() + randint(10, 15)
+                clock.schedule(handle_special_moves, 1)
+                clock.schedule(check_song_ended, 0.5)
+            except:
+                print("Could not play any song")
+
+def check_song_ended():
+    """Continuously check if the song has ended"""
+    global song_playing, song_ended, game_over
+    
+    if not song_playing or game_over:
+        return
+    
+    try:
+        import pygame.mixer
+        if not pygame.mixer.music.get_busy():
+            # Song has ended
+            song_ended = True
+            song_playing = False
+            game_over = True
+            print("🎵 Song finished - moving to game over!")
+            return
+    except:
+        pass
+    
+    # Check again in half a second
+    if song_playing and not game_over:
+        clock.schedule(check_song_ended, 0.5)
+
+def on_key_down(key):
+    global game_over, p1_current_move, p2_current_move, round_in_progress
+    global p1_round_failed, p2_round_failed, p1_active, p2_active
+    global p1_arrow_track, p2_arrow_track, p1_combo, p2_combo
+    global score, score1, p1_max_combo, p2_max_combo, song_playing
+    
+    if game_over:
+        return
+    
+    # Allow ESC to end song early
+    if key == keys.ESCAPE and song_playing:
+        song_playing = False
+        game_over = True
+        music.stop()
+        return
+    
+    if not round_in_progress:
+        return
+    
+    # Player 1 keys (WASD)
+    player1_keys = {keys.W: 0, keys.D: 1, keys.S: 2, keys.A: 3}
+    # Player 2 keys (Arrow keys)
+    player2_keys = {keys.UP: 0, keys.RIGHT: 1, keys.DOWN: 2, keys.LEFT: 3}
+    
+    # Player 1 DDR input handling
+    if key in player1_keys:
+        arrow_type = player1_keys[key]
+        hit_found = False
+        
+        # Check all arrows in track for hits
+        for arrow in p1_arrow_track[:]:
+            if not arrow.hit and not arrow.missed and arrow.arrow_type == arrow_type:
+                quality = arrow.check_hit(0)
+                if quality:
+                    hit_found = True
+                    update_dancer(1, arrow_type)
+                    
+                    # Double points for special arrows
+                    if arrow.is_special:
+                        # Show special hit effect
+                        for _ in range(5):
+                            particle = ModernParticle(arrow.x, arrow.y)
+                            particle.color = (255, 215, 0)  # Gold particles
+                            particles.append(particle)
+                    
+                    show_rating(1, quality)
+                    
+                    # If it's a special arrow, double the points
+                    if arrow.is_special:
+                        if quality == "PERFECT":
+                            score += 100 * min(p1_combo, 8)  # Double points
+                        elif quality == "GOOD":
+                            score += 50 * min(p1_combo, 8)
+                        elif quality == "OK":
+                            score += 25 * min(p1_combo, 8)
+                    
+                    # Remove hit arrow
+                    p1_arrow_track.remove(arrow)
+                    break
+        
+        if not hit_found:
+            # Missed - no arrow to hit
+            show_rating(1, "MISS")
+    
+    # Player 2 DDR input handling
+    if key in player2_keys:
+        arrow_type = player2_keys[key]
+        hit_found = False
+        
+        # Check all arrows in track for hits
+        for arrow in p2_arrow_track[:]:
+            if not arrow.hit and not arrow.missed and arrow.arrow_type == arrow_type:
+                quality = arrow.check_hit(0)
+                if quality:
+                    hit_found = True
+                    update_dancer(2, arrow_type)
+                    
+                    # Double points for special arrows
+                    if arrow.is_special:
+                        # Show special hit effect
+                        for _ in range(5):
+                            particle = ModernParticle(arrow.x, arrow.y)
+                            particle.color = (255, 215, 0)  # Gold particles
+                            particles.append(particle)
+                    
+                    show_rating(2, quality)
+                    
+                    # If it's a special arrow, double the points
+                    if arrow.is_special:
+                        if quality == "PERFECT":
+                            score1 += 100 * min(p2_combo, 8)  # Double points
+                        elif quality == "GOOD":
+                            score1 += 50 * min(p2_combo, 8)
+                        elif quality == "OK":
+                            score1 += 25 * min(p2_combo, 8)
+                    
+                    # Remove hit arrow
+                    p2_arrow_track.remove(arrow)
+                    break
+        
+        if not hit_found:
+            # Missed - no arrow to hit
+            show_rating(2, "MISS")
+
+def reset_game():
+    global p1_current_move, p1_round_failed, p1_active
+    global p2_current_move, p2_round_failed, p2_active
+    global count, dance_length, say_dance, show_countdown, game_over
+    global winner_name, round_in_progress, first_round, song_ended
+    global score, score1, rounds, move_list, display_list
+    global player1_name, player2_name, selected_song, p1_name, p2_name
+    global p1_arrow_track, p2_arrow_track
+    global p1_perfect_moves, p1_good_moves, p1_ok_moves, p1_miss_moves
+    global p2_perfect_moves, p2_good_moves, p2_ok_moves, p2_miss_moves
+    global p1_combo, p2_combo, p1_max_combo, p2_max_combo
+    global p1_last_rating, p2_last_rating, p1_rating_timer, p2_rating_timer
+    global rating_particles, move_display_times, selected_song_index
+    global special_move_active, special_move_countdown, next_special_move_time
+    
+    p1_current_move = 0
+    p1_round_failed = False
+    p1_active = True
+    
+    p2_current_move = 0
+    p2_round_failed = False
+    p2_active = True
+    
+    count = 4
+    dance_length = 2
+    say_dance = False
+    show_countdown = True
+    game_over = False
+    song_ended = False
+    winner_name = ""
+    round_in_progress = True  # Changed to True for continuous DDR play
+    first_round = True
+    
+    score = 0
+    score1 = 0
+    rounds = 0
+    move_list = []
+    display_list = []
+    move_display_times = []
+    
+    # Reset DDR tracks
+    p1_arrow_track = []
+    p2_arrow_track = []
+    
+    # Reset special moves
+    special_move_active = False
+    special_move_countdown = 0
+    next_special_move_time = 0
+    
+    # Reset scoring stats
+    p1_perfect_moves = 0
+    p1_good_moves = 0
+    p1_ok_moves = 0
+    p1_miss_moves = 0
+    p1_combo = 0
+    p1_max_combo = 0
+    p1_last_rating = ""
+    p1_rating_timer = 0
+    
+    p2_perfect_moves = 0
+    p2_good_moves = 0
+    p2_ok_moves = 0
+    p2_miss_moves = 0
+    p2_combo = 0
+    p2_max_combo = 0
+    p2_last_rating = ""
+    p2_rating_timer = 0
+    
+    # Clear visual elements
+    rating_particles = []
+    
+    player1_name = ""
+    player2_name = ""
+    selected_song = ""
+    selected_song_index = 0
+    
+    reset_dancer()
+
+def update():
+    global song_playing, song_ended, song_start_time, game_over
+    global p1_arrow_track, p2_arrow_track, p1_combo, p2_combo
+    global special_move_countdown
+    
+    # Update special move countdown (only decrement by whole seconds)
+    if special_move_countdown > 0:
+        special_move_countdown -= 0.016  # Decrease by frame time
+    
+    # Check if music has stopped playing (song ended naturally)
+    if song_playing and not game_over:
+        try:
+            # Check if music is still playing using pygame.mixer
+            import pygame.mixer
+            if not pygame.mixer.music.get_busy():
+                song_ended = True
+                song_playing = False
+                game_over = True
+                print("🎵 Song finished!")
+        except:
+            # Alternative check - if pygame.mixer doesn't work, the song is likely done
+            pass
+    
+    # Update arrow positions in DDR mode
+    if not game_over and song_playing:
+        for arrow in p1_arrow_track[:]:
+            result = arrow.update()
+            if result == "MISS":
+                show_rating(1, "MISS")
+                p1_arrow_track.remove(arrow)
+        
+        for arrow in p2_arrow_track[:]:
+            result = arrow.update()
+            if result == "MISS":
+                show_rating(2, "MISS")
+                p2_arrow_track.remove(arrow)
+    
+    if game_over or song_ended:
+        music.stop()
+        choice = show_game_over_menu()
+        if choice == "play_again":
+            reset_game()
+            get_player_names_gui()
+            selected_song_index = get_song_selection()
+            selected_song = AVAILABLE_SONGS[selected_song_index]["file"]
+            start_song()
+        elif choice == "quit":
+            pygame.quit()
+            exit()
+
+# Main game initialization
+def main():
+    global player1_name, player2_name, selected_song, selected_song_index
+    
+    print("🎵 Starting Modern Dance Game with DDR Mechanics...")
+    print("📁 Make sure you have:")
+    print("   - 'music' folder with .ogg music files")
+    print("   - 'images' folder with dancer and arrow sprites")
+    print("   - DDR-style falling arrows gameplay!")
+    
+    get_player_names_gui()
+    selected_song_index = get_song_selection()
+    selected_song = AVAILABLE_SONGS[selected_song_index]["file"]
+    start_song()
+    
+    print(f"🕺 Game starting! {p1_name} uses WASD, {p2_name} uses Arrow Keys")
+    print("🎵 Hit the arrows as they reach the target zones!")
+    print("⚡ Build combos for higher scores!")
+
+# Initialize and start the game
+main()
+pgzrun.go()
